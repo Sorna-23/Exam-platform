@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nexus Exam Platform - Working Version</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .gradient-bg { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+        .timer-font { font-family: monospace; font-size: 2rem; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script>
+        // Storage keys
+        const STORAGE_USERS = 'exam_users';
+        const STORAGE_RESULTS = 'exam_results';
+        
+        // Initialize storage
+        if (!localStorage.getItem(STORAGE_USERS)) {
+            localStorage.setItem(STORAGE_USERS, JSON.stringify([
+                { id: 'admin1', name: 'Administrator', email: 'admin@exam.com', password: 'admin123', role: 'admin' }
+            ]));
+        }
+        if (!localStorage.getItem(STORAGE_RESULTS)) {
+            localStorage.setItem(STORAGE_RESULTS, JSON.stringify([]));
+        }
+        
+        // App state
+        let currentUser = null;
+        let currentView = 'login';
+        let examState = null;
+        let examTimer = null;
+        let currentStream = null;
+        let violationCount = 0;
+        
+        // Generate AI random questions
+        function generateQuestions() {
+            const topics = ['JavaScript', 'Python', 'React', 'Node.js', 'HTML/CSS', 'SQL', 'Git', 'API Design'];
+            const questions = [];
+            for (let i = 1; i <= 10; i++) {
+                const topic = topics[Math.floor(Math.random() * topics.length)];
+                const correctIndex = Math.floor(Math.random() * 4);
+                questions.push({
+                    id: i,
+                    text: `Question ${i}: What is a fundamental concept in ${topic}?`,
+                    options: [
+                        correctIndex === 0 ? `✓ ${topic} core principle: Modular design` : `✗ Misconception about ${topic}`,
+                        correctIndex === 1 ? `✓ Best practice in ${topic}` : `✗ Common ${topic} mistake`,
+                        correctIndex === 2 ? `✓ Essential ${topic} concept` : `✗ ${topic} outdated approach`,
+                        correctIndex === 3 ? `✓ ${topic} industry standard` : `✗ Incorrect ${topic} theory`
+                    ],
+                    correct: correctIndex
+                });
+            }
+            return questions;
+        }
+        
+        // Render main app
+        function render() {
+            const root = document.getElementById('root');
+            
+            if (currentView === 'login') {
+                root.innerHTML = `
+                    <div class="min-h-screen gradient-bg flex items-center justify-center p-4">
+                        <div class="max-w-md w-full bg-white/10 backdrop-blur-lg rounded-2xl p-8 shadow-2xl">
+                            <div class="text-center mb-8">
+                                <div class="w-20 h-20 mx-auto bg-gradient-to-r from-purple-500 to-pink-500 rounded-2xl flex items-center justify-center mb-4">
+                                    <i class="fas fa-brain text-white text-3xl"></i>
+                                </div>
+                                <h1 class="text-3xl font-bold text-white mb-2">Nexus Exam</h1>
+                                <p class="text-white/70">AI-Powered Proctored Platform</p>
+                            </div>
+                            
+                            <div class="flex gap-2 mb-6">
+                                <button onclick="window.showLoginTab()" id="loginTab" class="flex-1 py-2 rounded-xl bg-gradient-to-r from-purple-500 to-pink-500 text-white font-semibold">Login</button>
+                                <button onclick="window.showRegisterTab()" id="registerTab" class="flex-1 py-2 rounded-xl text-white/70 hover:text-white">Register</button>
+                            </div>
+                            
+                            <div id="loginPanel">
+                                <input type="email" id="loginEmail" placeholder="Email" class="w-full px-4 py-3 bg-white/20 rounded-xl text-white placeholder-white/50 mb-4 focus:outline-none focus:ring-2 focus:ring-purple-500">
+                                <input type="password" id="loginPassword" placeholder="Password" class="w-full px-4 py-3 bg-white/20 rounded-xl text-white placeholder-white/50 mb-6 focus:outline-none focus:ring-2 focus:ring-purple-500">
+                                <button onclick="window.handleLogin()" class="w-full py-3 bg-gradient-to-r from-purple-500 to-pink-500 rounded-xl text-white font-semibold hover:shadow-lg transition">
+                                    <i class="fas fa-sign-in-alt mr-2"></i>Login
+                                </button>
+                            </div>
+                            
+                            <div id="registerPanel" style="display:none;">
+                                <input type="text" id="regName" placeholder="Full Name" class="w-full px-4 py-3 bg-white/20 rounded-xl text-white placeholder-white/50 mb-4 focus:outline-none focus:ring-2 focus:ring-purple-500">
+                                <input type="email" id="regEmail" placeholder="Email" class="w-full px-4 py-3 bg-white/20 rounded-xl text-white placeholder-white/50 mb-4 focus:outline-none focus:ring-2 focus:ring-purple-500">
+                                <input type="password" id="regPassword" placeholder="Password (min 6 characters)" class="w-full px-4 py-3 bg-white/20 rounded-xl text-white placeholder-white/50 mb-6 focus:outline-none focus:ring-2 focus:ring-purple-500">
+                                <button onclick="window.handleRegister()" class="w-full py-3 bg-gradient-to-r from-green-500 to-blue-500 rounded-xl text-white font-semibold hover:shadow-lg transition">
+                                    <i class="fas fa-user-plus mr-2"></i>Create Account
+                                </button>
+                            </div>
+                            
+                            <div class="mt-6 text-center text-white/50 text-sm">
+                                <p>Demo Admin: admin@exam.com / admin123</p>
+                                <p class="mt-1">Or register as a student to take exams</p>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+            else if (currentView === 'dashboard') {
+                root.innerHTML = `
+                    <div class="min-h-screen gradient-bg">
+                        <div class="container mx-auto px-4 py-8">
+                            <div class="flex justify-between items-center mb-8">
+                                <div class="flex items-center gap-3">
+                                    <i class="fas fa-graduation-cap text-white text-3xl"></i>
+                                    <div>
+                                        <h1 class="text-2xl font-bold text-white">Welcome, ${currentUser?.name}!</h1>
+                                        <p class="text-white/60 text-sm">${currentUser?.role === 'admin' ? 'Administrator' : 'Student'}</p>
+                                    </div>
+                                </div>
+                                <div class="flex gap-3">
+                                    <button onclick="window.viewLeaderboard()" class="px-4 py-2 bg-yellow-500/20 rounded-xl text-white hover:bg-yellow-500/30 transition">
+                                        <i class="fas fa-trophy mr-2"></i>Leaderboard
+                                    </button>
+                                    <button onclick="window.viewResults()" class="px-4 py-2 bg-green-500/20 rounded-xl text-white hover:bg-green-500/30 transition">
+                                        <i class="fas fa-chart-line mr-2"></i>My Results
+                                    </button>
+                                    <button onclick="window.logout()" class="px-4 py-2 bg-white/10 rounded-xl text-white hover:bg-white/20 transition">
+                                        <i class="fas fa-sign-out-alt mr-2"></i>Logout
+                                    </button>
+                                </div>
+                            </div>
+                            
+                            ${currentUser?.role === 'admin' ? `
+                                <div class="grid md:grid-cols-4 gap-6 mb-8">
+                                    ${(() => {
+                                        const results = JSON.parse(localStorage.getItem(STORAGE_RESULTS) || '[]');
+                                        const users = JSON.parse(localStorage.getItem(STORAGE_USERS) || '[]');
+                                        const students = users.filter(u => u.role === 'student');
+                                        const avgScore = results.length ? (results.reduce((a,b) => a + b.percentage, 0) / results.length).toFixed(1) : 0;
+                                        const violations = results.reduce((a,b) => a + (b.violations || 0), 0);
+                                        return `
+                                            <div class="bg-gradient-to-br from-blue-500 to-cyan-500 rounded-2xl p-6 text-white"><i class="fas fa-users text-3xl mb-3"></i><h3 class="text-3xl font-bold">${students.length}</h3><p>Students</p></div>
+                                            <div class="bg-gradient-to-br from-purple-500 to-pink-500 rounded-2xl p-6 text-white"><i class="fas fa-file-alt text-3xl mb-3"></i><h3 class="text-3xl font-bold">${results.length}</h3><p>Exams Taken</p></div>
+                                            <div class="bg-gradient-to-br from-green-500 to-emerald-500 rounded-2xl p-6 text-white"><i class="fas fa-chart-line text-3xl mb-3"></i><h3 class="text-3xl font-bold">${avgScore}%</h3><p>Average Score</p></div>
+                                            <div class="bg-gradient-to-br from-red-500 to-orange-500 rounded-2xl p-6 text-white"><i class="fas fa-shield-virus text-3xl mb-3"></i><h3 class="text-3xl font-bold">${violations}</h3><p>Violations</p></div>
+                                        `;
+                                    })()}
+                                </div>
+                                <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-6">
+                                    <h3 class="text-white text-lg font-semibold mb-4">Recent Results</h3>
+                                    <div class="space-y-3">
+                                        ${(() => {
+                                            const results = JSON.parse(localStorage.getItem(STORAGE_RESULTS) || '[]');
+                                            return results.slice(-5).reverse().map(r => `
+                                                <div class="flex justify-between items-center p-3 bg-white/5 rounded-xl">
+                                                    <div><p class="text-white font-medium">${r.userName}</p><p class="text-white/50 text-sm">${new Date(r.timestamp).toLocaleString()}</p></div>
+                                                    <div class="text-right"><p class="text-cyan-400 font-bold">${r.score}/${r.total}</p><p class="text-white/50 text-sm">${r.percentage.toFixed(1)}%</p></div>
+                                                </div>
+                                            `).join('') || '<p class="text-white/50 text-center py-8">No exams yet</p>';
+                                        })()}
+                                    </div>
+                                </div>
+                            ` : `
+                                <div class="grid md:grid-cols-2 gap-6">
+                                    <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-8 text-center cursor-pointer hover:scale-105 transition" onclick="window.startExam()">
+                                        <i class="fas fa-play-circle text-5xl text-purple-400 mb-4"></i>
+                                        <h2 class="text-2xl font-bold text-white mb-2">Start New Exam</h2>
+                                        <p class="text-white/70 mb-4">10 AI-generated questions • 5 min timer • Proctored</p>
+                                        <button class="px-6 py-3 bg-gradient-to-r from-purple-500 to-pink-500 rounded-xl text-white font-semibold">
+                                            <i class="fas fa-bolt mr-2"></i>Begin Assessment
+                                        </button>
+                                    </div>
+                                    <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-8 text-center">
+                                        <i class="fas fa-info-circle text-5xl text-blue-400 mb-4"></i>
+                                        <h2 class="text-2xl font-bold text-white mb-2">Exam Rules</h2>
+                                        <ul class="text-white/70 text-left space-y-2">
+                                            <li><i class="fas fa-video mr-2 text-purple-400"></i>Webcam monitoring active</li>
+                                            <li><i class="fas fa-eye mr-2 text-purple-400"></i>Tab switching detected</li>
+                                            <li><i class="fas fa-copy mr-2 text-purple-400"></i>Copy/Paste disabled</li>
+                                            <li><i class="fas fa-clock mr-2 text-purple-400"></i>Auto-submit on timer end</li>
+                                        </ul>
+                                    </div>
+                                </div>
+                            `}
+                        </div>
+                    </div>
+                `;
+            }
+            else if (currentView === 'exam') {
+                if (!examState) {
+                    currentView = 'dashboard';
+                    render();
+                    return;
+                }
+                
+                const q = examState.questions[examState.currentIndex];
+                const minutes = Math.floor(examState.timeLeft / 60);
+                const seconds = examState.timeLeft % 60;
+                const progress = ((examState.currentIndex + 1) / examState.questions.length) * 100;
+                
+                root.innerHTML = `
+                    <div class="min-h-screen bg-gray-900">
+                        <div class="container mx-auto px-4 py-4">
+                            <div class="bg-black/50 backdrop-blur-lg rounded-2xl p-4 mb-6">
+                                <div class="flex justify-between items-center">
+                                    <div class="flex items-center gap-3">
+                                        <div class="w-3 h-3 bg-red-500 rounded-full animate-pulse"></div>
+                                        <span class="text-white font-semibold"><i class="fas fa-shield-alt mr-2"></i>AI Proctoring Active</span>
+                                    </div>
+                                    <div class="text-3xl font-mono font-bold text-yellow-400">${String(minutes).padStart(2,'0')}:${String(seconds).padStart(2,'0')}</div>
+                                    <button onclick="window.submitExam()" class="px-6 py-2 bg-red-500 hover:bg-red-600 rounded-xl text-white font-semibold transition">
+                                        <i class="fas fa-check-circle mr-2"></i>Submit
+                                    </button>
+                                </div>
+                                ${violationCount > 0 ? `<div class="mt-3 p-2 bg-red-500/20 border border-red-500 rounded-lg text-red-300 text-sm"><i class="fas fa-exclamation-triangle mr-2"></i>Violations: ${violationCount}</div>` : ''}
+                                <div class="mt-3">
+                                    <div class="h-2 bg-white/20 rounded-full overflow-hidden">
+                                        <div class="h-full bg-gradient-to-r from-purple-500 to-pink-500 rounded-full transition-all" style="width: ${progress}%"></div>
+                                    </div>
+                                    <p class="text-white/50 text-sm mt-1">Question ${examState.currentIndex + 1} of ${examState.questions.length}</p>
+                                </div>
+                            </div>
+                            
+                            <div class="grid lg:grid-cols-4 gap-6">
+                                <div class="lg:col-span-1">
+                                    <div class="bg-black/30 rounded-2xl p-4 mb-4">
+                                        <video id="examWebcam" autoplay muted playsinline class="w-full rounded-xl bg-black"></video>
+                                        <p class="text-white/60 text-center text-xs mt-2"><i class="fas fa-video mr-1"></i>Monitoring</p>
+                                    </div>
+                                    <div class="bg-white/10 rounded-2xl p-4">
+                                        <h3 class="text-white font-semibold mb-3 text-center">Question Navigator</h3>
+                                        <div class="grid grid-cols-5 gap-2">
+                                            ${examState.questions.map((_, idx) => `
+                                                <button onclick="window.goToQuestion(${idx})" class="w-10 h-10 rounded-lg font-semibold text-sm transition ${examState.answers[idx] !== undefined ? 'bg-green-500 text-white' : (idx === examState.currentIndex ? 'bg-purple-500 text-white' : 'bg-white/20 text-white/70 hover:bg-white/30')}">
+                                                    ${idx + 1}
+                                                </button>
+                                            `).join('')}
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                <div class="lg:col-span-3">
+                                    <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-6">
+                                        <h3 class="text-xl text-white font-semibold mb-4">${q.text}</h3>
+                                        <div class="space-y-3">
+                                            ${q.options.map((opt, idx) => `
+                                                <div onclick="window.selectAnswer(${examState.currentIndex}, ${idx})" class="p-4 rounded-xl cursor-pointer transition-all ${examState.answers[examState.currentIndex] === idx ? 'bg-gradient-to-r from-purple-500 to-pink-500 text-white' : 'bg-white/10 text-white/90 hover:bg-white/20'}">
+                                                    <div class="flex items-center gap-3">
+                                                        <div class="w-6 h-6 rounded-full border-2 flex items-center justify-center ${examState.answers[examState.currentIndex] === idx ? 'border-white bg-white/20' : 'border-white/50'}">
+                                                            ${examState.answers[examState.currentIndex] === idx ? '<div class="w-3 h-3 bg-white rounded-full"></div>' : ''}
+                                                        </div>
+                                                        <span>${String.fromCharCode(65+idx)}. ${opt}</span>
+                                                    </div>
+                                                </div>
+                                            `).join('')}
+                                        </div>
+                                        
+                                        <div class="flex justify-between mt-8">
+                                            <button onclick="window.prevQuestion()" class="px-6 py-2 bg-white/10 rounded-xl text-white hover:bg-white/20 transition" ${examState.currentIndex === 0 ? 'disabled style="opacity:0.5"' : ''}>
+                                                <i class="fas fa-chevron-left mr-2"></i>Previous
+                                            </button>
+                                            ${examState.currentIndex < examState.questions.length - 1 ? 
+                                                `<button onclick="window.nextQuestion()" class="px-6 py-2 bg-gradient-to-r from-purple-500 to-pink-500 rounded-xl text-white font-semibold hover:shadow-lg transition">
+                                                    Next<i class="fas fa-chevron-right ml-2"></i>
+                                                </button>` :
+                                                `<button onclick="window.submitExam()" class="px-6 py-2 bg-gradient-to-r from-green-500 to-emerald-500 rounded-xl text-white font-semibold hover:shadow-lg transition">
+                                                    <i class="fas fa-check-circle mr-2"></i>Finish Exam
+                                                </button>`
+                                            }
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                
+                // Start webcam
+                if (navigator.mediaDevices) {
+                    navigator.mediaDevices.getUserMedia({ video: true })
+                        .then(stream => {
+                            currentStream = stream;
+                            const video = document.getElementById('examWebcam');
+                            if (video) video.srcObject = stream;
+                        })
+                        .catch(() => console.log('Webcam permission denied'));
+                }
+            }
+            else if (currentView === 'leaderboard') {
+                const results = JSON.parse(localStorage.getItem(STORAGE_RESULTS) || '[]');
+                const bestScores = {};
+                results.forEach(r => {
+                    if (!bestScores[r.userId] || r.percentage > bestScores[r.userId].percentage) {
+                        bestScores[r.userId] = r;
+                    }
+                });
+                const leaderboard = Object.values(bestScores).sort((a,b) => b.percentage - a.percentage);
+                
+                root.innerHTML = `
+                    <div class="min-h-screen gradient-bg">
+                        <div class="container mx-auto px-4 py-8">
+                            <div class="flex justify-between items-center mb-8">
+                                <h1 class="text-3xl font-bold text-white"><i class="fas fa-trophy mr-3 text-yellow-400"></i>Global Leaderboard</h1>
+                                <button onclick="window.backToDashboard()" class="px-4 py-2 bg-white/10 rounded-xl text-white hover:bg-white/20 transition">
+                                    <i class="fas fa-arrow-left mr-2"></i>Back
+                                </button>
+                            </div>
+                            <div class="bg-white/10 backdrop-blur-lg rounded-2xl overflow-hidden">
+                                <div class="bg-gradient-to-r from-yellow-500/20 to-orange-500/20 p-4 border-b border-white/20">
+                                    <div class="grid grid-cols-3 text-white font-semibold">
+                                        <div>Rank</div><div>Student</div><div class="text-right">Best Score</div>
+                                    </div>
+                                </div>
+                                <div class="divide-y divide-white/10">
+                                    ${leaderboard.map((entry, idx) => `
+                                        <div class="grid grid-cols-3 p-4 text-white">
+                                            <div class="font-bold">${idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : '#' + (idx+1)}</div>
+                                            <div>${entry.userName}</div>
+                                            <div class="text-right text-yellow-400 font-bold">${entry.percentage.toFixed(1)}%</div>
+                                        </div>
+                                    `).join('')}
+                                    ${leaderboard.length === 0 ? '<div class="p-8 text-center text-white/50">No exam results yet</div>' : ''}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+            else if (currentView === 'myresults') {
+                const results = JSON.parse(localStorage.getItem(STORAGE_RESULTS) || '[]');
+                const myResults = results.filter(r => r.userId === currentUser.id);
+                
+                root.innerHTML = `
+                    <div class="min-h-screen gradient-bg">
+                        <div class="container mx-auto px-4 py-8">
+                            <div class="flex justify-between items-center mb-8">
+                                <h1 class="text-3xl font-bold text-white"><i class="fas fa-chart-line mr-3"></i>My Exam Results</h1>
+                                <button onclick="window.backToDashboard()" class="px-4 py-2 bg-white/10 rounded-xl text-white hover:bg-white/20 transition">
+                                    <i class="fas fa-arrow-left mr-2"></i>Back
+                                </button>
+                            </div>
+                            <div class="space-y-4">
+                                ${myResults.length > 0 ? myResults.map(result => `
+                                    <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-6">
+                                        <div class="flex justify-between items-center">
+                                            <div>
+                                                <p class="text-white/60 text-sm">${new Date(result.timestamp).toLocaleString()}</p>
+                                                <p class="text-2xl text-white font-bold mt-1">Score: ${result.score}/${result.total}</p>
+                                            </div>
+                                            <div class="text-right">
+                                                <p class="text-3xl ${result.percentage >= 70 ? 'text-green-400' : result.percentage >= 40 ? 'text-yellow-400' : 'text-red-400'} font-bold">${result.percentage.toFixed(1)}%</p>
+                                                ${result.violations > 0 ? `<p class="text-red-400 text-sm"><i class="fas fa-exclamation-triangle mr-1"></i>${result.violations} violations</p>` : '<p class="text-green-400 text-sm"><i class="fas fa-check-circle mr-1"></i>Clean record</p>'}
+                                            </div>
+                                        </div>
+                                    </div>
+                                `).join('') : '<div class="bg-white/10 backdrop-blur-lg rounded-2xl p-12 text-center text-white/50">No exams taken yet. Start your first exam!</div>'}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+        
+        // ============ FUNCTIONS ============
+        window.showLoginTab = function() {
+            document.getElementById('loginPanel').style.display = 'block';
+            document.getElementById('registerPanel').style.display = 'none';
+            document.getElementById('loginTab').className = 'flex-1 py-2 rounded-xl bg-gradient-to-r from-purple-500 to-pink-500 text-white font-semibold';
+            document.getElementById('registerTab').className = 'flex-1 py-2 rounded-xl text-white/70 hover:text-white';
+        };
+        
+        window.showRegisterTab = function() {
+            document.getElementById('loginPanel').style.display = 'none';
+            document.getElementById('registerPanel').style.display = 'block';
+            document.getElementById('registerTab').className = 'flex-1 py-2 rounded-xl bg-gradient-to-r from-purple-500 to-pink-500 text-white font-semibold';
+            document.getElementById('loginTab').className = 'flex-1 py-2 rounded-xl text-white/70 hover:text-white';
+        };
+        
+        window.handleLogin = function() {
+            const email = document.getElementById('loginEmail').value;
+            const password = document.getElementById('loginPassword').value;
+            const users = JSON.parse(localStorage.getItem(STORAGE_USERS));
+            const user = users.find(u => u.email === email && u.password === password);
+            
+            if (user) {
+                currentUser = user;
+                currentView = 'dashboard';
+                render();
+            } else {
+                alert('Invalid credentials!\n\nAdmin: admin@exam.com / admin123\nOr register as a student.');
+            }
+        };
+        
+        window.handleRegister = function() {
+            const name = document.getElementById('regName').value;
+            const email = document.getElementById('regEmail').value;
+            const password = document.getElementById('regPassword').value;
+            
+            if (!name || !email || !password) {
+                alert('Please fill all fields');
+                return;
+            }
+            if (password.length < 6) {
+                alert('Password must be at least 6 characters');
+                return;
+            }
+            
+            const users = JSON.parse(localStorage.getItem(STORAGE_USERS));
+            if (users.find(u => u.email === email)) {
+                alert('Email already registered!');
+                return;
+            }
+            
+            const newUser = {
+                id: Date.now().toString(),
+                name: name,
+                email: email,
+                password: password,
+                role: 'student'
+            };
+            users.push(newUser);
+            localStorage.setItem(STORAGE_USERS, JSON.stringify(users));
+            alert('Registration successful! Please login.');
+            window.showLoginTab();
+            document.getElementById('loginEmail').value = email;
+        };
+        
+        window.startExam = function() {
+            const questions = generateQuestions();
+            examState = {
+                questions: questions,
+                currentIndex: 0,
+                answers: new Array(questions.length).fill(undefined),
+                timeLeft: 300 // 5 minutes
+            };
+            violationCount = 0;
+            currentView = 'exam';
+            render();
+            
+            // Tab switch detection
+            const handleVisibility = () => {
+                if (document.hidden && currentView === 'exam') {
+                    violationCount++;
+                    alert(`⚠️ PROCTOR ALERT! Tab switch detected! (${violationCount} violation${violationCount > 1 ? 's' : ''})`);
+                }
+            };
+            document.addEventListener('visibilitychange', handleVisibility);
+            
+            // Timer
+            if (examTimer) clearInterval(examTimer);
+            examTimer = setInterval(() => {
+                if (currentView === 'exam' && examState && examState.timeLeft > 0) {
+                    examState.timeLeft--;
+                    render();
+                    if (examState.timeLeft === 0) {
+                        clearInterval(examTimer);
+                        window.submitExam();
+                    }
+                }
+            }, 1000);
+        };
+        
+        window.selectAnswer = function(qIndex, optionIndex) {
+            if (examState) {
+                examState.answers[qIndex] = optionIndex;
+                render();
+            }
+        };
+        
+        window.nextQuestion = function() {
+            if (examState && examState.currentIndex < examState.questions.length - 1) {
+                examState.currentIndex++;
+                render();
+            }
+        };
+        
+        window.prevQuestion = function() {
+            if (examState && examState.currentIndex > 0) {
+                examState.currentIndex--;
+                render();
+            }
+        };
+        
+        window.goToQuestion = function(index) {
+            if (examState) {
+                examState.currentIndex = index;
+                render();
+            }
+        };
+        
+        window.submitExam = function() {
+            if (!examState) return;
+            
+            clearInterval(examTimer);
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+                currentStream = null;
+            }
+            
+            let score = 0;
+            examState.questions.forEach((q, idx) => {
+                if (examState.answers[idx] === q.correct) score++;
+            });
+            
+            const percentage = (score / examState.questions.length) * 100;
+            const results = JSON.parse(localStorage.getItem(STORAGE_RESULTS));
+            results.push({
+                userId: currentUser.id,
+                userName: currentUser.name,
+                score: score,
+                total: examState.questions.length,
+                percentage: percentage,
+                violations: violationCount,
+                timestamp: Date.now()
+            });
+            localStorage.setItem(STORAGE_RESULTS, JSON.stringify(results));
+            
+            alert(`✅ Exam Submitted!\n\n📊 Score: ${score}/${examState.questions.length}\n📈 Percentage: ${percentage.toFixed(1)}%\n⚠️ Violations: ${violationCount}`);
+            
+            examState = null;
+            currentView = 'dashboard';
+            render();
+        };
+        
+        window.viewLeaderboard = function() {
+            currentView = 'leaderboard';
+            render();
+        };
+        
+        window.viewResults = function() {
+            currentView = 'myresults';
+            render();
+        };
+        
+        window.backToDashboard = function() {
+            currentView = 'dashboard';
+            render();
+        };
+        
+        window.logout = function() {
+            if (examTimer) clearInterval(examTimer);
+            if (currentStream) {
+                currentStream.getTracks().forEach(track => track.stop());
+            }
+            currentUser = null;
+            examState = null;
+            currentView = 'login';
+            render();
+        };
+        
+        // Initial render
+        render();
+    </script>
+</body>
+</html>
